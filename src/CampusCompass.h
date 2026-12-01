@@ -23,7 +23,7 @@ private:
     unordered_map<int, Student> students;
 public:
     // Think about what helper functions you will need in the algorithm
-    CampusCompass(); // constructor
+    CampusCompass() = default; // constructor
     bool ParseCSV(const string &edges_filepath, const string &classes_filepath);
     bool ParseCommand(const string &command);
     int getWeight(int v1, int v2) const;
@@ -37,8 +37,10 @@ public:
 
     bool toggleEdgesClosure(int v1, int v2);
     string checkEdgeStatus(int v1, int v2) const;
+    bool hasDirectEdge(int v1, int v2) const;
     bool isConnected(int v1, int v2) const;
     unordered_map<int,int> shortestTimes(int v) const;
     bool printShortestEdges(int id) const;
+    bool printStudentZone(int id) const;
 
 };

@@ -1,4 +1,4 @@
-#include "CampusCompass.h"
+﻿#include "CampusCompass.h"
 #include <cctype>
 #include <climits>
 #include <string>
@@ -8,12 +8,7 @@
 
 using namespace std;
 
-CampusCompass::CampusCompass() {
-    // initialize your object
-    unordered_map<int, vector<Edge>> graph;
-    unordered_map<string, Class> classes;
-    unordered_map<int, Student> students;
-}
+
 
 bool CampusCompass::ParseCSV(const string &edges_filepath, const string &classes_filepath) {
 
@@ -23,9 +18,9 @@ bool CampusCompass::ParseCSV(const string &edges_filepath, const string &classes
         cerr << "Error: Unable to open file at " << edges_filepath << endl;
         return false;
     }
-        // Parsing
+    // Parse the edges file
     string line;
-        // Skip first line (header)
+    // Skip the first line (header)
     if (!getline(file, line)) {
         cerr << "Error: Empty CSV file." << endl;
         return false;
@@ -41,7 +36,7 @@ bool CampusCompass::ParseCSV(const string &edges_filepath, const string &classes
         getline(ss, token, ',');
         locID_1 = token.empty() ? 0 : stoi(token);
 
-        // Location ID 1
+        // Location ID 2
         getline(ss, token, ',');
         locID_2 = token.empty() ? 0 : stoi(token);
 
@@ -66,9 +61,9 @@ bool CampusCompass::ParseCSV(const string &edges_filepath, const string &classes
         cerr << "Error: Unable to open file at " << classes_filepath << endl;
         return false;
     }
-        // Parsing
+    // Parse the classes file
     line = "";
-        // Skip first line (header)
+    // Skip the first line (header)
     if (!getline(file, line)) {
         cerr << "Error: Empty CSV file." << endl;
         return false;
@@ -182,12 +177,25 @@ bool CampusCompass::replaceClass(int id, string classCode1, string classCode2) {
 
 // removeClass CLASSCODE
 bool CampusCompass::removeClass(string classCode) {
-    if(classes.find(classCode) == classes.end()) return false;
-    int count = 0;
+    if (classes.find(classCode) == classes.end()) return false;
+
     unordered_set<int> enrolledStudentID = getEnrolledStudentID(classCode);
-    for (const auto studentID : enrolledStudentID) {
-        if (!students.find(studentID)->second.unenroll(classCode)) return false;
+
+    // No students enrolled -> unsuccessful
+    if (enrolledStudentID.empty()) return false;
+
+    int count = 0;
+    for (const int studentID : enrolledStudentID) {
+        auto& student = students.find(studentID)->second;
+        student.unenroll(classCode); // update the student's side of the link
+        count++;
+
+        // student left with 0 classes -> remove them entirely
+        if (student.enrolledClasses.empty()) {
+            students.erase(studentID);
+        }
     }
+
     classes.erase(classCode);
     cout << count << endl;
     return true;
@@ -195,7 +203,7 @@ bool CampusCompass::removeClass(string classCode) {
 
 // toggleEdgesClosure N LOCATION_ID_X LOCATION_ID_Y ... LOCATION_ID_A LOCATION_ID_B
 bool CampusCompass::toggleEdgesClosure(int v1, int v2) {
-    if (!isConnected(v1, v2)) return false; // edge DNE
+    if (!hasDirectEdge(v1, v2)) return false; // edge DNE
     // v1 to v2
     const auto& it = graph.find(v1); // it->second = vector<Edge>
     // if valid key
@@ -219,7 +227,7 @@ bool CampusCompass::toggleEdgesClosure(int v1, int v2) {
 
 // checkEdgeStatus LOCATION_ID_X LOCATION_ID_Y
 string CampusCompass::checkEdgeStatus(int v1, int v2) const {
-    if (!isConnected(v1, v2)) return "DNE"; // edge DNE
+    if (!hasDirectEdge(v1, v2)) return "DNE"; // edge DNE
     const auto& it = graph.find(v1); // it->second = vector<Edge>
     // if valid key
     if(it == graph.end()) return "DNE"; // key/vertex DNE
@@ -228,10 +236,25 @@ string CampusCompass::checkEdgeStatus(int v1, int v2) const {
     }
     return "";
 }
-// isConnected LOCATION_ID_1 LOCATION_ID_2
-bool CampusCompass::isConnected(int v1, int v2) const {
-    if (getWeight(v1, v2) != -1) return true;
+// hasDirectEdge LOCATION_ID_1 LOCATION_ID_2
+// true iff a direct edge v1-v2 exists in the graph (open OR closed)
+bool CampusCompass::hasDirectEdge(int v1, int v2) const {
+    const auto& it = graph.find(v1); // it->second = vector<Edge>
+    if (it == graph.end()) return false; // vertex DNE
+    for (const auto& edge : it->second) {
+        if (edge.neighborID == v2) return true;
+    }
     return false;
+}
+
+// isConnected LOCATION_ID_1 LOCATION_ID_2
+// true iff v2 is reachable from v1 using only currently OPEN edges (any path)
+bool CampusCompass::isConnected(int v1, int v2) const {
+    if (v1 == v2) return true; // a vertex is trivially reachable from itself
+    unordered_map<int,int> dist = shortestTimes(v1); // -1 = unreachable over open edges
+    const auto& it = dist.find(v2);
+    if (it == dist.end()) return false; // v2 not a node in the graph
+    return it->second != -1;
 }
 
 // shortestTimes
@@ -274,11 +297,80 @@ bool CampusCompass::printShortestEdges(int id) const {
         const auto& cls = classes.find(classCode)->second;
         out += classCode + ": " + to_string(shortestEdges.at(cls.locationID)) + "\n";
     }
-    cout << out;          // or return out;
+    cout << out;
     return true;
 }
 
 // printStudentZone ID
+bool CampusCompass::printStudentZone(int id) const {
+    if (students.find(id) == students.end()) return false;
+    const auto& student = students.find(id)->second;
+
+    // 1. Dijkstra from residence to track shortest paths (parent pointers)
+    unordered_map<int, int> dist;
+    unordered_map<int, int> parent;
+    priority_queue<pair<int,int>, vector<pair<int,int>>, greater<pair<int,int>>> pq;
+    for (const auto& [locID, edges] : graph) {
+        dist[locID] = INT_MAX;
+    }
+    dist[student.residentLocID] = 0;
+    pq.push({0, student.residentLocID});
+    while (!pq.empty()) {
+        int d = pq.top().first;
+        int u = pq.top().second;
+        pq.pop();
+        if (d > dist[u]) continue;
+        if (graph.find(u) == graph.end()) continue;
+        for (const auto& edge : graph.find(u)->second) {
+            if (edge.closed) continue;
+            int v = edge.neighborID;
+            if (dist[u] != INT_MAX && dist[u] + edge.weight < dist[v]) {
+                dist[v] = dist[u] + edge.weight;
+                parent[v] = u;
+                pq.push({dist[v], v});
+            }
+        }
+    }
+
+    // Collect all vertices along shortest paths to reachable classes
+    unordered_set<int> zoneVertices;
+    zoneVertices.insert(student.residentLocID);
+    for (const auto& classCode : getEnrolledClassCode(student.id)) {
+        const auto& cls = classes.find(classCode)->second;
+        auto it = dist.find(cls.locationID);
+        if (it == dist.end() || it->second == INT_MAX) continue; // unreachable
+        int curr = cls.locationID;
+        while (curr != student.residentLocID) {
+            zoneVertices.insert(curr);
+            curr = parent[curr];
+        }
+    }
+
+    // 2 & 3. Prim's MST over the induced subgraph of zoneVertices (open edges only)
+    unordered_set<int> visited;
+    priority_queue<pair<int,int>, vector<pair<int,int>>, greater<pair<int,int>>> mstPQ;
+    mstPQ.push({0, student.residentLocID});
+    int totalCost = 0;
+    while (!mstPQ.empty() && visited.size() < zoneVertices.size()) {
+        int w = mstPQ.top().first;
+        int u = mstPQ.top().second;
+        mstPQ.pop();
+        if (visited.find(u) != visited.end()) continue;
+        visited.insert(u);
+        totalCost += w;
+        if (graph.find(u) == graph.end()) continue;
+        for (const auto& edge : graph.find(u)->second) {
+            if (edge.closed) continue;
+            if (zoneVertices.find(edge.neighborID) == zoneVertices.end()) continue;
+            if (visited.find(edge.neighborID) == visited.end()) {
+                mstPQ.push({edge.weight, edge.neighborID});
+            }
+        }
+    }
+
+    cout << "Student Zone Cost For " << student.name << ": " << totalCost << "\n";
+    return true;
+}
 
 
 bool CampusCompass::ParseCommand(const string &command) {
@@ -456,6 +548,18 @@ bool CampusCompass::ParseCommand(const string &command) {
         if (!regex_match(idStr, ufIDRegex)) return fail();
 
         bool ok = printShortestEdges(stoi(idStr));
+        if (!ok) {
+            cout << "unsuccessful\n";
+        }
+        return ok;
+    }
+
+    if (cmd == "printStudentZone") {
+        string idStr;
+        if (!(iss >> idStr) || hasExtraTokens()) return fail();
+        if (!regex_match(idStr, ufIDRegex)) return fail();
+
+        bool ok = printStudentZone(stoi(idStr));
         if (!ok) {
             cout << "unsuccessful\n";
         }
